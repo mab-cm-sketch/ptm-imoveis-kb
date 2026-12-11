@@ -1,2 +1,3 @@
 Data: 2026-12-11
 2026-12-11 08:59 · LEITURA DO SITE FALHOU · a leitura do site nao produziu resultado (FileNotFoundError) · lista gerada a partir da folha
+2026-12-11 14:19 · NOVO · PT03M-1533 · Moradia T3 Vila Nova de Santo André · 2 500 € · Arrendamento · https://www.stopandbuy.pt/imovel/moradia-t3-vila-nova-de-santo-andre/27056336
