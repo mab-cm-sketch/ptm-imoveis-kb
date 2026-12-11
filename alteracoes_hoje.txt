@@ -1,2 +1,2 @@
-Data: 2026-12-10
-2026-12-10 12:17 · NOVO · PT03Q-0025 · Quinta 10ha Roncão Santiago do Cacém · 250 000 € · Venda · https://www.stopandbuy.pt/imovel/quinta-10ha-roncao-santiago-do-cacem/21378403
+Data: 2026-12-11
+2026-12-11 08:59 · LEITURA DO SITE FALHOU · a leitura do site nao produziu resultado (FileNotFoundError) · lista gerada a partir da folha
