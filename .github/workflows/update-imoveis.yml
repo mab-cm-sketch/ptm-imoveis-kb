@@ -15,7 +15,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repo
@@ -36,7 +36,9 @@ jobs:
 
       - name: Ler imoveis do site stopandbuy.pt
         continue-on-error: true
-        timeout-minutes: 12
+        # 11/12/2026: 12 -> 20 min. A 11/12 o site esteve lento, o passo foi cortado aos 12 min
+        # antes de gravar site.json e a lista veio toda da folha. O proprio script para aos 17 min.
+        timeout-minutes: 20
         run: |
           node - << 'EOF'
           // Le todos os imoveis publicados em www.stopandbuy.pt (sitemap -> cada ficha num browser
@@ -46,9 +48,22 @@ jobs:
           const { chromium } = require('playwright');
           const fs = require('fs');
           const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+          // 11/12/2026: prazo proprio (17 min) abaixo do timeout do passo (20 min). Passado o prazo nao
+          // abre mais fichas; as que ficarem por ler vao para site.json com ok:false, e site.json e
+          // SEMPRE gravado (antes so era gravado no fim, e um corte do passo deixava-o por escrever).
+          const PRAZO = Date.now() + 17 * 60 * 1000;
+          let urls = [];
+          const out = [];
+          function gravar() {
+            const vistos = new Set(out.map(x => x.url));
+            const falta = urls.filter(u => !vistos.has(u)).map(u => ({
+              url: u, id: (u.match(/\/(\d+)\/?$/) || [])[1] || '', ok: false, erro: 'nao lido (prazo esgotado)' }));
+            fs.writeFileSync('site.json', JSON.stringify(out.concat(falta), null, 1));
+            console.log('lidas:', out.filter(x => x.ok).length, '| com referencia:', out.filter(x => x.ok && x.ref).length,
+                        '| erros:', out.filter(x => !x.ok).length, '| por ler (prazo):', falta.length);
+          }
           (async () => {
             // O sitemap ja veio vazio uma vez (30/10, pedido isolado): tenta ate 3 vezes.
-            let urls = [];
             for (let tent = 1; tent <= 3 && urls.length === 0; tent++) {
               try {
                 const r = await fetch('https://www.stopandbuy.pt/sitemap-pt-pt.xml', { headers: { 'User-Agent': UA } });
@@ -65,7 +80,6 @@ jobs:
               const terceiros = /leadconnector|msgsndr|google|gstatic|facebook|doubleclick|hotjar|clarity|youtube|vimeo/.test(u);
               return (['image', 'font', 'media'].includes(t) || terceiros) ? r.abort() : r.continue();
             });
-            const out = [];
             let i = 0;
             async function ler(p, u) {
               await p.goto(u, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -99,7 +113,7 @@ jobs:
             }
             async function worker() {
               const p = await ctx.newPage();
-              while (i < urls.length) {
+              while (i < urls.length && Date.now() < PRAZO) {
                 const u = urls[i++];
                 const id = (u.match(/\/(\d+)\/?$/) || [])[1] || '';
                 let r = null, erro = '';
@@ -112,9 +126,8 @@ jobs:
             }
             await Promise.all([worker(), worker(), worker()]);
             await b.close();
-            fs.writeFileSync('site.json', JSON.stringify(out, null, 1));
-            console.log('lidas:', out.filter(x => x.ok).length, '| com referencia:', out.filter(x => x.ok && x.ref).length, '| erros:', out.filter(x => !x.ok).length);
-          })().catch(e => { console.error('falhou:', e); process.exit(1); });
+            gravar();
+          })().catch(e => { console.error('falhou:', e); if (urls.length) gravar(); process.exit(1); });
           EOF
 
       - name: Base de dados e escolha da fonte
@@ -177,6 +190,22 @@ jobs:
               raise SystemExit(0)
 
 
+          # 11/12/2026: fichas do sitemap que nao se conseguiram ler (no maximo 10%, pelo travao acima)
+          # ficam com os dados da ultima leitura boa. Antes saiam da lista da Joana nessa corrida e
+          # davam RETIRADO DO SITE seguido de NOVO na corrida seguinte (PT03Q-0025, 09 e 10/12).
+          ant_base = ant.get("imoveis", {})
+          repostos = [{**ant_base[p["id"]], "id": p["id"], "url": p["url"], "ok": True, "da_base": True}
+                      for p in site if not p.get("ok") and p.get("id") in ant_base]
+          if repostos:
+              lidos += repostos
+              novos_ref = [p for p in repostos if (p.get("ref") or "").strip()]
+              com_ref += novos_ref
+              vendas += [p for p in novos_ref if p.get("negocio") == "Venda"]
+              aviso_do_dia([f"{hora} · {len(repostos)} FICHA(S) NAO LIDA(S) NESTA CORRIDA · mantidas com os dados da leitura anterior · "
+                            + ", ".join(p.get("ref") or p["id"] for p in repostos)])
+              print("Mantidas da leitura anterior:", len(repostos))
+
+
           def eur(n):
               return f"{int(n):,}".replace(",", " ") + " €" if n else ""
 
@@ -228,7 +257,7 @@ jobs:
                                                 "tipologia", "distrito", "concelho", "freguesia", "url", "lat", "lng")}
               reg["titulo"] = html.unescape(reg["titulo"] or "")
               reg["primeira_vez"] = ant_im.get(p["id"], {}).get("primeira_vez", hora)
-              reg["ultima_vez"] = hora
+              reg["ultima_vez"] = p.get("ultima_vez") or hora if p.get("da_base") else hora
               novo_im[p["id"]] = reg
 
           mud = []
