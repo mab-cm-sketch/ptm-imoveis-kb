@@ -204,6 +204,9 @@ jobs:
               aviso_do_dia([f"{hora} · {len(repostos)} FICHA(S) NAO LIDA(S) NESTA CORRIDA · mantidas com os dados da leitura anterior · "
                             + ", ".join(p.get("ref") or p["id"] for p in repostos)])
               print("Mantidas da leitura anterior:", len(repostos))
+              # Anotacao amarela na corrida (nao a faz falhar).
+              print(f"::warning title=Fichas nao lidas::{len(repostos)} ficha(s) do site nao lida(s), mantidas da leitura anterior: "
+                    + ", ".join(p.get("ref") or p["id"] for p in repostos))
 
 
           def eur(n):
@@ -840,3 +843,23 @@ jobs:
             git push
             echo "changed=true" >> $GITHUB_OUTPUT
           fi
+
+      # 11/12/2026: a corrida passa a ficar VERMELHA (falhada) quando a lista veio da folha de backup.
+      # A lista ja foi gerada e publicada no passo anterior; isto so serve para o GitHub avisar
+      # (email de "workflow failed" e cruz vermelha em Actions) em vez de mostrar "success".
+      - name: Avisar se a lista veio da folha (backup)
+        if: always()
+        run: |
+          if [ ! -f fonte.txt ] || grep -qi folha fonte.txt; then
+            motivo=$(grep 'LEITURA DO SITE FALHOU' alteracoes_hoje.txt 2>/dev/null | tail -1)
+            echo "::error title=Lista da Joana gerada a partir da folha (backup)::${motivo:-a leitura do site nao chegou ao fim}"
+            {
+              echo "### ⚠️ Lista de imóveis gerada a partir da folha (backup), não do site"
+              echo ""
+              echo "${motivo:-A leitura do site não chegou ao fim (ver os passos anteriores).}"
+              echo ""
+              echo "A lista foi publicada na mesma, com os dados da folha patrimonius_properties. Se a próxima corrida ler o site, não é preciso fazer nada."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Fonte: $(cat fonte.txt)"
