@@ -1,2 +1,3 @@
 Data: 2026-12-15
 2026-12-15 00:01 · LEITURA DO SITE FALHOU · o sitemap do site so trouxe 0 imoveis · lista gerada a partir da folha
+2026-12-15 19:03 · LEITURA DO SITE FALHOU · o sitemap do site so trouxe 0 imoveis · lista gerada a partir da folha
