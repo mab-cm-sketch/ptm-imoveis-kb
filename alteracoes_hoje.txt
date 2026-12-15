@@ -1,2 +1,2 @@
-Data: 2026-12-14
-2026-12-14 03:03 · LEITURA DO SITE FALHOU · so 50 de 65 fichas lidas com referencia · lista gerada a partir da folha
+Data: 2026-12-15
+2026-12-15 00:01 · LEITURA DO SITE FALHOU · o sitemap do site so trouxe 0 imoveis · lista gerada a partir da folha
