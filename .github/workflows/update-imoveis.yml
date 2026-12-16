@@ -98,7 +98,9 @@ jobs:
               const terceiros = /leadconnector|msgsndr|google|gstatic|facebook|doubleclick|hotjar|clarity|youtube|vimeo/.test(u);
               return (['image', 'font', 'media'].includes(t) || terceiros) ? r.abort() : r.continue();
             });
-            if (meta.origem === 'base') {
+            // 16/12/2026: a listagem corre SEMPRE, nao so no plano B — o sitemap do site pode estar
+            // desactualizado (parado em 14/12 04:33: faltava PT03T-1606, republicado com outro ID).
+            {
               const p = await ctx.newPage();
               // Listagem paginada (12 por pagina, ?pag=N): segue as paginas ate uma nao trazer fichas novas.
               for (const lst of ['https://www.stopandbuy.pt/venda', 'https://www.stopandbuy.pt/arrendamento']) {
@@ -249,6 +251,8 @@ jobs:
                      f" + {meta.get('urls_listagem', 0)} novas da listagem · {len(retiradas)} retirada(s) (404/410)")
               aviso_do_dia([f"{hora} · {txt}"])
               print(f"::warning title=Sitemap do site em baixo::{txt}")
+          elif meta.get("urls_listagem"):
+              print(f"{meta['urls_listagem']} ficha(s) na listagem do site que nao estavam no sitemap")
 
           # 11/12/2026: fichas do sitemap que nao se conseguiram ler (no maximo 10%, pelo travao acima)
           # ficam com os dados da ultima leitura boa. Antes saiam da lista da Joana nessa corrida e
