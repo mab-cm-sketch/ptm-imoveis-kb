@@ -54,7 +54,12 @@ jobs:
           const PRAZO = Date.now() + 17 * 60 * 1000;
           let urls = [];
           const out = [];
+          // 16/12/2026: o sitemap passou a responder HTTP 500 aos servidores do GitHub (14/12 23:59 em
+          // diante; de fora do GitHub responde 200). site_meta.json diz de onde vieram os URLs e o que
+          // o sitemap respondeu, para o aviso dizer a causa e o passo seguinte decidir.
+          const meta = { origem: 'sitemap', sitemap_http: '', urls_base: 0, urls_listagem: 0 };
           function gravar() {
+            fs.writeFileSync('site_meta.json', JSON.stringify(meta));
             const vistos = new Set(out.map(x => x.url));
             const falta = urls.filter(u => !vistos.has(u)).map(u => ({
               url: u, id: (u.match(/\/(\d+)\/?$/) || [])[1] || '', ok: false, erro: 'nao lido (prazo esgotado)' }));
@@ -69,9 +74,22 @@ jobs:
                 const r = await fetch('https://www.stopandbuy.pt/sitemap-pt-pt.xml', { headers: { 'User-Agent': UA } });
                 const sm = await r.text();
                 urls = [...new Set([...sm.matchAll(/<loc>(https:\/\/www\.stopandbuy\.pt\/imovel\/[^<]+)<\/loc>/g)].map(m => m[1].trim()))];
+                meta.sitemap_http = 'HTTP ' + r.status;
                 console.log('sitemap, tentativa', tent, '- HTTP', r.status, '-', urls.length, 'fichas');
-              } catch (e) { console.log('sitemap, tentativa', tent, '- erro', e.message); }
-              if (urls.length === 0) await new Promise(res => setTimeout(res, 20000));
+              } catch (e) { meta.sitemap_http = 'erro ' + e.message; console.log('sitemap, tentativa', tent, '- erro', e.message); }
+              if (urls.length === 0 && tent < 3) await new Promise(res => setTimeout(res, 20000));
+            }
+            // 16/12/2026: plano B quando o sitemap falha — ler as fichas que ja conhecemos (base da
+            // ultima leitura boa, venda e arrendamento) e juntar as que aparecem nas paginas de
+            // listagem do site (imoveis novos). Uma ficha que responda 404/410 conta como retirada.
+            if (urls.length === 0) {
+              meta.origem = 'base';
+              try {
+                const base = JSON.parse(fs.readFileSync('dados/imoveis.json', 'utf8')).imoveis || {};
+                urls = [...new Set(Object.values(base).map(x => x.url).filter(Boolean))];
+              } catch (e) { console.log('base: erro', e.message); }
+              meta.urls_base = urls.length;
+              console.log('PLANO B: sitemap em baixo (' + meta.sitemap_http + ') - fichas da base:', urls.length);
             }
             const b = await chromium.launch();
             const ctx = await b.newContext({ userAgent: UA, locale: 'pt-PT' });
@@ -80,9 +98,34 @@ jobs:
               const terceiros = /leadconnector|msgsndr|google|gstatic|facebook|doubleclick|hotjar|clarity|youtube|vimeo/.test(u);
               return (['image', 'font', 'media'].includes(t) || terceiros) ? r.abort() : r.continue();
             });
+            if (meta.origem === 'base') {
+              const p = await ctx.newPage();
+              // Listagem paginada (12 por pagina, ?pag=N): segue as paginas ate uma nao trazer fichas novas.
+              for (const lst of ['https://www.stopandbuy.pt/venda', 'https://www.stopandbuy.pt/arrendamento']) {
+                const vistas = new Set();
+                for (let pag = 1; pag <= 15; pag++) {
+                  try {
+                    const resp = await p.goto(lst + '?pag=' + pag, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                    await p.waitForFunction(() => document.querySelectorAll('a[href*="/imovel/"]').length > 0, null, { timeout: 25000 });
+                    const achados = await p.evaluate(() => [...document.querySelectorAll('a[href*="/imovel/"]')]
+                      .map(a => a.href.split(/[?#]/)[0]).filter(h => /^https:\/\/www\.stopandbuy\.pt\/imovel\/.+\/\d+\/?$/.test(h)));
+                    const desta = [...new Set(achados)].filter(h => !vistas.has(h));
+                    desta.forEach(h => vistas.add(h));
+                    const novos = desta.filter(h => !urls.includes(h));
+                    urls.push(...novos); meta.urls_listagem += novos.length;
+                    console.log('listagem', lst, 'pag', pag, '- HTTP', resp ? resp.status() : '?', '-', desta.length, 'fichas,', novos.length, 'novas');
+                    if (desta.length === 0) break;
+                  } catch (e) { console.log('listagem', lst, 'pag', pag, '- erro', String(e.message || e).slice(0, 120)); break; }
+                }
+              }
+              await p.close();
+            }
             let i = 0;
             async function ler(p, u) {
-              await p.goto(u, { waitUntil: 'domcontentloaded', timeout: 45000 });
+              const resp = await p.goto(u, { waitUntil: 'domcontentloaded', timeout: 45000 });
+              const st = resp ? resp.status() : 0;
+              if (st === 404 || st === 410) { const e = new Error('HTTP ' + st); e.retirado = true; throw e; }
+              if (st >= 500) throw new Error('HTTP ' + st);
               await p.waitForFunction(() => /Refer[eê]ncia/.test(document.body.innerText), null, { timeout: 25000 });
               return await p.evaluate(() => {
                 const t = document.body.innerText;
@@ -116,11 +159,11 @@ jobs:
               while (i < urls.length && Date.now() < PRAZO) {
                 const u = urls[i++];
                 const id = (u.match(/\/(\d+)\/?$/) || [])[1] || '';
-                let r = null, erro = '';
-                for (let tent = 0; tent < 2 && !r; tent++) {
-                  try { r = await ler(p, u); } catch (e) { erro = String(e.message || e).slice(0, 120); }
+                let r = null, erro = '', retirado = false;
+                for (let tent = 0; tent < 2 && !r && !retirado; tent++) {
+                  try { r = await ler(p, u); } catch (e) { erro = String(e.message || e).slice(0, 120); retirado = !!e.retirado; }
                 }
-                out.push(r ? { url: u, id, ok: true, ...r } : { url: u, id, ok: false, erro });
+                out.push(r ? { url: u, id, ok: true, ...r } : { url: u, id, ok: false, erro, ...(retirado ? { retirado: true } : {}) });
               }
               await p.close();
             }
@@ -150,6 +193,15 @@ jobs:
                   site = json.load(f)
           except Exception as ex:
               motivo = "a leitura do site nao produziu resultado (" + ex.__class__.__name__ + ")"
+          meta = {}
+          if os.path.exists("site_meta.json"):
+              with open("site_meta.json", encoding="utf-8") as f:
+                  meta = json.load(f)
+          # 16/12/2026: fichas que responderam 404/410 saem (retiradas do site), como se nao estivessem no sitemap.
+          retiradas = [p for p in site if p.get("retirado")]
+          site = [p for p in site if not p.get("retirado")]
+          plano_b = meta.get("origem") == "base"
+          http_sm = meta.get("sitemap_http") or "sem resposta"
           ant = {}
           if os.path.exists("dados/imoveis.json"):
               with open("dados/imoveis.json", encoding="utf-8") as f:
@@ -161,9 +213,11 @@ jobs:
           n_ant = ant.get("total_venda") or 0
           if not motivo:
               if len(site) < 20:
-                  motivo = f"o sitemap do site so trouxe {len(site)} imoveis"
+                  motivo = (f"o sitemap do site respondeu {http_sm} e a base so tinha {len(site)} fichas" if plano_b
+                            else f"o sitemap do site so trouxe {len(site)} imoveis ({http_sm})")
               elif len(com_ref) < 0.9 * len(site):
-                  motivo = f"so {len(com_ref)} de {len(site)} fichas lidas com referencia"
+                  motivo = (f"o sitemap do site respondeu {http_sm}; plano B (fichas conhecidas) tambem falhou: so {len(com_ref)} de {len(site)} lidas"
+                            if plano_b else f"so {len(com_ref)} de {len(site)} fichas lidas com referencia")
               elif n_ant and len(vendas) < 0.7 * n_ant:
                   motivo = f"os imoveis a venda cairam de {n_ant} para {len(vendas)} numa leitura"
 
@@ -189,6 +243,12 @@ jobs:
               print("FONTE: folha (backup) -", motivo)
               raise SystemExit(0)
 
+
+          if plano_b:
+              txt = (f"SITEMAP DO SITE EM BAIXO ({http_sm}) · lista lida do site pelo plano B: {meta.get('urls_base', 0)} fichas conhecidas"
+                     f" + {meta.get('urls_listagem', 0)} novas da listagem · {len(retiradas)} retirada(s) (404/410)")
+              aviso_do_dia([f"{hora} · {txt}"])
+              print(f"::warning title=Sitemap do site em baixo::{txt}")
 
           # 11/12/2026: fichas do sitemap que nao se conseguiram ler (no maximo 10%, pelo travao acima)
           # ficam com os dados da ultima leitura boa. Antes saiam da lista da Joana nessa corrida e
