@@ -39,6 +39,12 @@ jobs:
         # 11/12/2026: 12 -> 20 min. A 11/12 o site esteve lento, o passo foi cortado aos 12 min
         # antes de gravar site.json e a lista veio toda da folha. O proprio script para aos 17 min.
         timeout-minutes: 20
+        # 16/12/2026: o alojamento do site (eGO) responde HTTP 500 aos servidores do GitHub desde 14/12.
+        # Com o segredo STOPANDBUY_PROXY_KEY, os pedidos a www.stopandbuy.pt passam pela Edge Function
+        # stopandbuy-proxy (Supabase Vendo+ Insights, Frankfurt). Sem o segredo, le directamente como antes.
+        env:
+          PROXY_URL: https://zdwadbaqffhivrcigcvh.supabase.co/functions/v1/stopandbuy-proxy
+          PROXY_KEY: ${{ secrets.STOPANDBUY_PROXY_KEY }}
         run: |
           node - << 'EOF'
           // Le todos os imoveis publicados em www.stopandbuy.pt (sitemap -> cada ficha num browser
@@ -58,8 +64,24 @@ jobs:
           // diante; de fora do GitHub responde 200). site_meta.json diz de onde vieram os URLs e o que
           // o sitemap respondeu, para o aviso dizer a causa e o passo seguinte decidir.
           const meta = { origem: 'sitemap', sitemap_http: '', urls_base: 0, urls_listagem: 0 };
+          const PROXY_URL = process.env.PROXY_URL || '', PROXY_KEY = process.env.PROXY_KEY || '';
+          const usaProxy = !!(PROXY_URL && PROXY_KEY);
+          const cacheProxy = new Map();
+          let nProxy = 0, nProxyErro = 0;
+          async function viaProxy(u, cab = {}) {
+            const h = { 'x-proxy-key': PROXY_KEY };
+            for (const [k, v] of Object.entries(cab))
+              if (['accept', 'accept-language', 'x-requested-with', 'referer'].includes(k.toLowerCase())) h['x-fwd-' + k.toLowerCase()] = v;
+            const r = await fetch(PROXY_URL + '?url=' + encodeURIComponent(u), { headers: h, signal: AbortSignal.timeout(50000) });
+            if (!r.headers.get('x-proxy-ok')) throw new Error('proxy HTTP ' + r.status + ' ' + (r.headers.get('x-proxy-erro') || ''));
+            nProxy++;
+            return { status: r.status, ct: r.headers.get('x-proxy-ct') || r.headers.get('content-type') || '', body: Buffer.from(await r.arrayBuffer()) };
+          }
+          console.log('leitura:', usaProxy ? 'pelo intermediario (Supabase)' : 'directa (sem STOPANDBUY_PROXY_KEY)');
           function gravar() {
+            meta.via = usaProxy ? 'proxy' : 'directo'; meta.proxy_pedidos = nProxy; meta.proxy_erros = nProxyErro;
             fs.writeFileSync('site_meta.json', JSON.stringify(meta));
+            if (usaProxy) console.log('intermediario: pedidos', nProxy, '| erros (lidos directo)', nProxyErro);
             const vistos = new Set(out.map(x => x.url));
             const falta = urls.filter(u => !vistos.has(u)).map(u => ({
               url: u, id: (u.match(/\/(\d+)\/?$/) || [])[1] || '', ok: false, erro: 'nao lido (prazo esgotado)' }));
@@ -71,8 +93,16 @@ jobs:
             // O sitemap ja veio vazio uma vez (30/10, pedido isolado): tenta ate 3 vezes.
             for (let tent = 1; tent <= 3 && urls.length === 0; tent++) {
               try {
-                const r = await fetch('https://www.stopandbuy.pt/sitemap-pt-pt.xml', { headers: { 'User-Agent': UA } });
-                const sm = await r.text();
+                const SM = 'https://www.stopandbuy.pt/sitemap-pt-pt.xml';
+                let r, sm;
+                try {
+                  if (!usaProxy) throw new Error('sem proxy');
+                  const x = await viaProxy(SM);
+                  r = { status: x.status }; sm = x.body.toString('utf8');
+                } catch (e) {
+                  if (usaProxy) { nProxyErro++; console.log('sitemap: intermediario falhou (' + e.message + '), a ler directo'); }
+                  r = await fetch(SM, { headers: { 'User-Agent': UA } }); sm = await r.text();
+                }
                 urls = [...new Set([...sm.matchAll(/<loc>(https:\/\/www\.stopandbuy\.pt\/imovel\/[^<]+)<\/loc>/g)].map(m => m[1].trim()))];
                 meta.sitemap_http = 'HTTP ' + r.status;
                 console.log('sitemap, tentativa', tent, '- HTTP', r.status, '-', urls.length, 'fichas');
@@ -93,10 +123,21 @@ jobs:
             }
             const b = await chromium.launch();
             const ctx = await b.newContext({ userAgent: UA, locale: 'pt-PT' });
-            await ctx.route('**/*', r => {
-              const u = r.request().url(), t = r.request().resourceType();
+            await ctx.route('**/*', async r => {
+              const req = r.request(), u = req.url(), t = req.resourceType();
               const terceiros = /leadconnector|msgsndr|google|gstatic|facebook|doubleclick|hotjar|clarity|youtube|vimeo/.test(u);
-              return (['image', 'font', 'media'].includes(t) || terceiros) ? r.abort() : r.continue();
+              if (['image', 'font', 'media'].includes(t) || terceiros) return r.abort();
+              // 16/12/2026: pedidos ao www.stopandbuy.pt pelo intermediario; scripts e estilos guardados na
+              // corrida (repetem-se em todas as fichas). Se o intermediario falhar, o pedido segue directo.
+              if (usaProxy && req.method() === 'GET' && new URL(u).host === 'www.stopandbuy.pt') {
+                const fixo = ['script', 'stylesheet'].includes(t);
+                try {
+                  let x = fixo ? cacheProxy.get(u) : null;
+                  if (!x) { x = await viaProxy(u, req.headers()); if (fixo && x.status === 200) cacheProxy.set(u, x); }
+                  return r.fulfill({ status: x.status, headers: { 'content-type': x.ct }, body: x.body });
+                } catch (e) { nProxyErro++; return r.continue(); }
+              }
+              return r.continue();
             });
             // 16/12/2026: a listagem corre SEMPRE, nao so no plano B — o sitemap do site pode estar
             // desactualizado (parado em 14/12 04:33: faltava PT03T-1606, republicado com outro ID).
