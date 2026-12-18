@@ -167,9 +167,13 @@ jobs:
             // desactualizado (parado em 14/12 04:33: faltava PT03T-1606, republicado com outro ID).
             {
               const p = await ctx.newPage();
+              // 18/12/2026: listagem incompleta = erro na 1.a pagina ou depois de uma pagina cheia (12).
+              // Erro depois de uma pagina com menos de 12 e o fim normal (pagina vazia, sem links).
+              let listagemIncompleta = false;
               // Listagem paginada (12 por pagina, ?pag=N): segue as paginas ate uma nao trazer fichas novas.
               for (const lst of ['https://www.stopandbuy.pt/venda', 'https://www.stopandbuy.pt/arrendamento']) {
                 const vistas = new Set();
+                let ultima = 12;
                 for (let pag = 1; pag <= 15; pag++) {
                   try {
                     const resp = await p.goto(lst + '?pag=' + pag, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -181,11 +185,28 @@ jobs:
                     const novos = desta.filter(h => !urls.includes(h));
                     urls.push(...novos); meta.urls_listagem += novos.length;
                     console.log('listagem', lst, 'pag', pag, '- HTTP', resp ? resp.status() : '?', '-', desta.length, 'fichas,', novos.length, 'novas');
+                    ultima = desta.length;
                     if (desta.length === 0) break;
-                  } catch (e) { console.log('listagem', lst, 'pag', pag, '- erro', String(e.message || e).slice(0, 120)); break; }
+                  } catch (e) {
+                    console.log('listagem', lst, 'pag', pag, '- erro', String(e.message || e).slice(0, 120));
+                    if (ultima >= 12) listagemIncompleta = true;
+                    break;
+                  }
                 }
               }
               await p.close();
+              // 18/12/2026: com a listagem incompleta, uma ficha que so estava na listagem (o sitemap vem
+              // atrasado) desaparecia da lista e dava RETIRADO DO SITE, seguido de NOVO na corrida
+              // seguinte (PT03M-2730 e PT03M-0661A/B, 18/12 11:48 e 17:09). Le-se tambem as fichas da
+              // ultima leitura boa: so saem com 404/410 ou quando a listagem completa ja nao as traz.
+              if (listagemIncompleta && meta.origem !== 'base') {
+                try {
+                  const base = JSON.parse(fs.readFileSync('dados/imoveis.json', 'utf8')).imoveis || {};
+                  const extra = [...new Set(Object.values(base).map(x => x.url).filter(Boolean))].filter(h => !urls.includes(h));
+                  urls.push(...extra); meta.urls_base = extra.length;
+                  console.log('listagem incompleta - fichas da base que nao estavam no sitemap:', extra.length);
+                } catch (e) { console.log('base: erro', e.message); }
+              }
             }
             let i = 0;
             const diag = { fichas: 0, falhas: 0, http: 0 };
