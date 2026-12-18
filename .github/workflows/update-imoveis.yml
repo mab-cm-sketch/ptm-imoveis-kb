@@ -69,7 +69,8 @@ jobs:
           const cacheProxy = new Map();
           let nProxy = 0, nProxyErro = 0;
           async function viaProxy(u, cab = {}) {
-            const h = { 'x-proxy-key': PROXY_KEY };
+            // 18/12/2026: x-region fixa a Edge Function em Frankfurt (sem ele corria nos EUA, ao pe do runner)
+            const h = { 'x-proxy-key': PROXY_KEY, 'x-region': 'eu-central-1' };
             for (const [k, v] of Object.entries(cab))
               if (['accept', 'accept-language', 'x-requested-with', 'referer'].includes(k.toLowerCase())) h['x-fwd-' + k.toLowerCase()] = v;
             const r = await fetch(PROXY_URL + '?url=' + encodeURIComponent(u), { headers: h, signal: AbortSignal.timeout(50000) });
@@ -129,8 +130,13 @@ jobs:
               if (['image', 'font', 'media'].includes(t) || terceiros) return r.abort();
               // 16/12/2026: pedidos ao www.stopandbuy.pt pelo intermediario; scripts e estilos guardados na
               // corrida (repetem-se em todas as fichas). Se o intermediario falhar, o pedido segue directo.
-              if (usaProxy && req.method() === 'GET' && new URL(u).host === 'www.stopandbuy.pt') {
-                const fixo = ['script', 'stylesheet'].includes(t);
+              // 18/12/2026: tambem os scripts/estilos da CDN do eGO (sem eles a ficha nao pede os dados,
+              // e o eGO recusa o GitHub tambem ai, de forma intermitente).
+              const uu = new URL(u);
+              const cdnEgo = (uu.host === 'websitesv4.egorealestate.com' && uu.pathname.startsWith('/StaticFiles/')) ||
+                             (uu.host === 'media.egorealestate.com' && uu.pathname.startsWith('/SysV4Websites/'));
+              if (usaProxy && req.method() === 'GET' && (uu.host === 'www.stopandbuy.pt' || cdnEgo)) {
+                const fixo = cdnEgo || ['script', 'stylesheet'].includes(t);
                 try {
                   let x = fixo ? cacheProxy.get(u) : null;
                   if (!x) { x = await viaProxy(u, req.headers()); if (fixo && x.status === 200) cacheProxy.set(u, x); }
