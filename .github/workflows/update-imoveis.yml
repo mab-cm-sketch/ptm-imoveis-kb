@@ -57,7 +57,7 @@ jobs:
           // 11/12/2026: prazo proprio (17 min) abaixo do timeout do passo (20 min). Passado o prazo nao
           // abre mais fichas; as que ficarem por ler vao para site.json com ok:false, e site.json e
           // SEMPRE gravado (antes so era gravado no fim, e um corte do passo deixava-o por escrever).
-          const PRAZO = Date.now() + 17 * 60 * 1000;
+          let PRAZO = Date.now() + 17 * 60 * 1000;
           let urls = [];
           const out = [];
           // 16/12/2026: o sitemap passou a responder HTTP 500 aos servidores do GitHub (14/12 23:59 em
@@ -170,12 +170,25 @@ jobs:
               await p.close();
             }
             let i = 0;
+            const diag = { fichas: 0, falhas: 0, http: 0 };
             async function ler(p, u) {
               const resp = await p.goto(u, { waitUntil: 'domcontentloaded', timeout: 45000 });
               const st = resp ? resp.status() : 0;
               if (st === 404 || st === 410) { const e = new Error('HTTP ' + st); e.retirado = true; throw e; }
               if (st >= 500) throw new Error('HTTP ' + st);
-              await p.waitForFunction(() => /Refer[eê]ncia/.test(document.body.innerText), null, { timeout: 25000 });
+              try {
+                await p.waitForFunction(() => /Refer[eê]ncia/.test(document.body.innerText), null, { timeout: 25000 });
+              } catch (e) {
+                // 18/12/2026: diagnostico - nas 3 primeiras fichas que nao carregam, mostra os pedidos pendurados
+                if (diag.fichas < 3) {
+                  diag.fichas++;
+                  const pend = [...(p._pend || new Map()).entries()].map(([q, t0]) => q.resourceType() + ' ' + Math.round((Date.now() - t0) / 1000) + 's ' + q.url().slice(0, 140));
+                  console.log('DIAG ficha sem referencia:', u, '| pendentes:', pend.length);
+                  pend.slice(0, 15).forEach(x => console.log('DIAG   pendente', x));
+                  try { console.log('DIAG   texto:', (await p.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 200)); } catch (e2) {}
+                }
+                throw e;
+              }
               return await p.evaluate(() => {
                 const t = document.body.innerText;
                 const i0 = t.search(/DETALHES DO IM[OÓ]VEL/i);
@@ -205,6 +218,14 @@ jobs:
             }
             async function worker() {
               const p = await ctx.newPage();
+              p._pend = new Map();
+              p.on('request', q => p._pend.set(q, Date.now()));
+              p.on('requestfinished', q => p._pend.delete(q));
+              p.on('requestfailed', q => {
+                p._pend.delete(q);
+                if (diag.falhas++ < 40) console.log('DIAG pedido falhou', q.resourceType(), q.url().slice(0, 140), (q.failure() || {}).errorText || '');
+              });
+              p.on('response', q => { if (q.status() >= 400 && diag.http++ < 40) console.log('DIAG HTTP', q.status(), q.request().resourceType(), q.url().slice(0, 140)); });
               while (i < urls.length && Date.now() < PRAZO) {
                 const u = urls[i++];
                 const id = (u.match(/\/(\d+)\/?$/) || [])[1] || '';
@@ -213,6 +234,11 @@ jobs:
                   try { r = await ler(p, u); } catch (e) { erro = String(e.message || e).slice(0, 120); retirado = !!e.retirado; }
                 }
                 out.push(r ? { url: u, id, ok: true, ...r } : { url: u, id, ok: false, erro, ...(retirado ? { retirado: true } : {}) });
+                // 18/12/2026: falha rapida - 8 fichas seguidas sem nenhuma lida = o site nao esta a servir; nao gasta 17 min
+                if (!out.some(x => x.ok) && out.filter(x => !x.ok && !x.retirado).length >= 8 && PRAZO > Date.now()) {
+                  console.log('Falha rapida: 8 fichas sem nenhuma lida - a parar a leitura');
+                  PRAZO = Date.now();
+                }
               }
               await p.close();
             }
