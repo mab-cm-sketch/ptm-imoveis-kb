@@ -68,11 +68,14 @@ jobs:
           const usaProxy = !!(PROXY_URL && PROXY_KEY);
           const cacheProxy = new Map();
           let nProxy = 0, nProxyErro = 0;
-          async function viaProxy(u, cab = {}) {
+          async function viaProxy(u, cab = {}, todos = false) {
             // 18/12/2026: x-region fixa a Edge Function em Frankfurt (sem ele corria nos EUA, ao pe do runner)
             const h = { 'x-proxy-key': PROXY_KEY, 'x-region': 'eu-central-1' };
-            for (const [k, v] of Object.entries(cab))
-              if (['accept', 'accept-language', 'x-requested-with', 'referer'].includes(k.toLowerCase())) h['x-fwd-' + k.toLowerCase()] = v;
+            for (const [k, v] of Object.entries(cab)) {
+              const n = k.toLowerCase();
+              if (todos ? !['host', 'cookie', 'content-length', 'connection', 'accept-encoding', 'user-agent'].includes(n)
+                        : ['accept', 'accept-language', 'x-requested-with', 'referer'].includes(n)) h['x-fwd-' + n] = v;
+            }
             const r = await fetch(PROXY_URL + '?url=' + encodeURIComponent(u), { headers: h, signal: AbortSignal.timeout(50000) });
             if (!r.headers.get('x-proxy-ok')) throw new Error('proxy HTTP ' + r.status + ' ' + (r.headers.get('x-proxy-erro') || ''));
             nProxy++;
@@ -135,6 +138,21 @@ jobs:
               const uu = new URL(u);
               const cdnEgo = (uu.host === 'websitesv4.egorealestate.com' && uu.pathname.startsWith('/StaticFiles/')) ||
                              (uu.host === 'media.egorealestate.com' && uu.pathname.startsWith('/SysV4Websites/'));
+              // 18/12/2026: o pedido da propria ficha a API do eGO com os dados do imovel (pendurava a partir
+              // do GitHub). Vai pelo intermediario com os cabecalhos do browser; a resposta leva CORS.
+              const apiEgo = uu.host === 'websiteapi.egorealestate.com' && /^\/v1\/Properties\/\d+\/?$/.test(uu.pathname);
+              if (usaProxy && apiEgo) {
+                const cors = { 'access-control-allow-origin': 'https://www.stopandbuy.pt', 'access-control-allow-credentials': 'true' };
+                if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { ...cors,
+                  'access-control-allow-methods': 'GET, OPTIONS',
+                  'access-control-allow-headers': req.headers()['access-control-request-headers'] || '*' } });
+                if (req.method() === 'GET') {
+                  try {
+                    const x = await viaProxy(u, req.headers(), true);
+                    return r.fulfill({ status: x.status, headers: { 'content-type': x.ct, ...cors }, body: x.body });
+                  } catch (e) { nProxyErro++; return r.continue(); }
+                }
+              }
               if (usaProxy && req.method() === 'GET' && (uu.host === 'www.stopandbuy.pt' || cdnEgo)) {
                 const fixo = cdnEgo || ['script', 'stylesheet'].includes(t);
                 try {
