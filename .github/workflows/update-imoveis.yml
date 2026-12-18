@@ -140,7 +140,10 @@ jobs:
                              (uu.host === 'media.egorealestate.com' && uu.pathname.startsWith('/SysV4Websites/'));
               // 18/12/2026: o pedido da propria ficha a API do eGO com os dados do imovel (pendurava a partir
               // do GitHub). Vai pelo intermediario com os cabecalhos do browser; a resposta leva CORS.
-              const apiEgo = uu.host === 'websiteapi.egorealestate.com' && /^\/v1\/Properties\/\d+\/?$/.test(uu.pathname);
+              // 18/12/2026 (2): tambem a lista das paginas de listagem (/v1/Properties?pag=N) e os filtros
+              // (/v1/SearchOptions) — sem eles a listagem dava timeout (11:48 e 17:09) e os imoveis so da
+              // listagem saiam da lista.
+              const apiEgo = uu.host === 'websiteapi.egorealestate.com' && /^\/v1\/(Properties(\/\d+)?|SearchOptions)\/?$/.test(uu.pathname);
               if (usaProxy && apiEgo) {
                 const cors = { 'access-control-allow-origin': 'https://www.stopandbuy.pt', 'access-control-allow-credentials': 'true' };
                 if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { ...cors,
