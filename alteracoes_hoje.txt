@@ -1,8 +1,2 @@
-Data: 2026-12-18
-2026-12-18 03:41 · LEITURA DO SITE FALHOU · so 0 de 65 fichas lidas com referencia · lista gerada a partir da folha
-2026-12-18 10:02 · LEITURA DO SITE FALHOU · so 0 de 63 fichas lidas com referencia · lista gerada a partir da folha
-2026-12-18 10:19 · LEITURA DO SITE FALHOU · so 0 de 63 fichas lidas com referencia · lista gerada a partir da folha
-2026-12-18 10:25 · LEITURA DO SITE FALHOU · so 0 de 63 fichas lidas com referencia · lista gerada a partir da folha
-2026-12-18 10:29 · NOVO · PT03M-2730 · Alojamento para Empresas | 6 Quartos com WC | Mobilado e Equipado · sob consulta · Arrendamento · https://www.stopandbuy.pt/imovel/alojamento-para-empresas-6-quartos-com-wc-mobilado-e-equipado/27194525
-2026-12-18 11:58 · RETIRADO DO SITE · PT03M-2730 · Alojamento para Empresas | 6 Quartos com WC | Mobilado e Equipado · sob consulta · Arrendamento · https://www.stopandbuy.pt/imovel/alojamento-para-empresas-6-quartos-com-wc-mobilado-e-equipado/27194525
-2026-12-18 21:29 · NOVO · PT03M-2730 · Alojamento para Empresas | 6 Quartos com WC | Mobilado e Equipado · sob consulta · Arrendamento · https://www.stopandbuy.pt/imovel/alojamento-para-empresas-6-quartos-com-wc-mobilado-e-equipado/27194525
+Data: 2026-12-23
+2026-12-23 04:24 · 3 FICHA(S) NAO LIDA(S) NESTA CORRIDA · mantidas com os dados da leitura anterior · PT03C-0580, PT03Q-0559, PT03Q-0530
